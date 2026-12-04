@@ -602,14 +602,22 @@ export async function persistFinishedBatch(summary: AnalysisBatchSummary): Promi
 export async function listAnalysisBatches(input: {
   page?: number;
   pageSize?: number;
+  /** 只看这些创建人；不传则全部 */
+  owners?: string[];
 }): Promise<AnalysisBatchListResponse> {
   const page = Math.max(1, input.page ?? 1);
   const pageSize = Math.min(100, Math.max(1, input.pageSize ?? 20));
   const offset = (page - 1) * pageSize;
+  const owners = input.owners?.map((o) => o.trim().toLowerCase()).filter(Boolean) ?? null;
+  const owned = (createdBy: string | null) => {
+    if (!owners) return true;
+    const raw = (createdBy ?? '').trim().toLowerCase();
+    return owners.includes(raw);
+  };
 
-  const memItems = [...memoryBatches.values()].sort((a, b) =>
-    b.createdAt.localeCompare(a.createdAt),
-  );
+  const memItems = [...memoryBatches.values()]
+    .filter((m) => owned(m.createdBy))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   if (env.importDryRun) {
     return {
@@ -622,17 +630,22 @@ export async function listAnalysisBatches(input: {
 
   const project = env.gcpProjectId;
   const table = `\`${project}.review_semantic.analysis_batch\``;
+  const ownerSql = owners ? 'WHERE LOWER(IFNULL(created_by, "")) IN UNNEST(@owners)' : '';
   try {
     const [[countRows], [rows]] = await Promise.all([
-      getBq().query({ query: `SELECT COUNT(1) AS total FROM ${table}` }),
+      getBq().query({
+        query: `SELECT COUNT(1) AS total FROM ${table} ${ownerSql}`,
+        params: owners ? { owners } : {},
+      }),
       getBq().query({
         query: `
           SELECT *
           FROM ${table}
+          ${ownerSql}
           ORDER BY created_at DESC
           LIMIT @limit OFFSET @offset
         `,
-        params: { limit: pageSize, offset },
+        params: owners ? { owners, limit: pageSize, offset } : { limit: pageSize, offset },
       }),
     ]);
     const bqItems = (rows as Record<string, unknown>[]).map(mapBatchRow);

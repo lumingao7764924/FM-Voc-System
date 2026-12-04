@@ -97,11 +97,18 @@ function summaryFromBq(row: Record<string, unknown>): AnalysisComparisonSummary 
 export async function listComparisons(input: {
   page?: number;
   pageSize?: number;
+  /** 只看这些创建人；不传则全部 */
+  owners?: string[];
 }): Promise<AnalysisComparisonListResponse> {
   const page = Math.max(1, input.page ?? 1);
   const pageSize = Math.min(100, Math.max(1, input.pageSize ?? 20));
   const offset = (page - 1) * pageSize;
+  const owners = input.owners?.map((o) => o.trim().toLowerCase()).filter(Boolean) ?? null;
   const memItems = [...memory.values()]
+    .filter((row) => {
+      if (!owners) return true;
+      return owners.includes((row.createdBy ?? '').trim().toLowerCase());
+    })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map(toSummary);
 
@@ -114,17 +121,22 @@ export async function listComparisons(input: {
     };
   }
 
+  const ownerSql = owners ? 'WHERE LOWER(IFNULL(created_by, "")) IN UNNEST(@owners)' : '';
   try {
     const [[countRows], [rows]] = await Promise.all([
-      getBq().query({ query: `SELECT COUNT(1) AS total FROM ${table()}` }),
+      getBq().query({
+        query: `SELECT COUNT(1) AS total FROM ${table()} ${ownerSql}`,
+        params: owners ? { owners } : {},
+      }),
       getBq().query({
         query: `
           SELECT comparison_id, title, left_label, right_label, left_total, right_total, created_by, created_at
           FROM ${table()}
+          ${ownerSql}
           ORDER BY created_at DESC
           LIMIT @limit OFFSET @offset
         `,
-        params: { limit: pageSize, offset },
+        params: owners ? { owners, limit: pageSize, offset } : { limit: pageSize, offset },
       }),
     ]);
     const items = (rows as Record<string, unknown>[]).map(summaryFromBq);

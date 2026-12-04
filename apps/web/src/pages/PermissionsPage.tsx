@@ -80,20 +80,32 @@ export function PermissionsPage() {
   function togglePage(key: AppPageKey, on: boolean) {
     setAllPages(false);
     setPages((prev) => {
-      if (on) return prev.includes(key) ? prev : [...prev, key];
-      return prev.filter((p) => p !== key);
+      const next = on
+        ? prev.includes(key)
+          ? prev
+          : [...prev, key]
+        : prev.filter((p) => p !== key);
+      if (key === 'analytics.history' && !on) {
+        return next.filter(
+          (p) => p !== 'analytics.history.all',
+        );
+      }
+      return next;
     });
   }
 
   function toggleGroup(keys: AppPageKey[], on: boolean) {
     setAllPages(false);
     setPages((prev) => {
-      if (on) {
-        const set = new Set(prev);
-        keys.forEach((k) => set.add(k));
-        return [...set];
+      const next = on
+        ? [...new Set([...prev, ...keys])]
+        : prev.filter((p) => !keys.includes(p));
+      if (!next.includes('analytics.history')) {
+        return next.filter(
+          (p) => p !== 'analytics.history.all',
+        );
       }
-      return prev.filter((p) => !keys.includes(p));
+      return next;
     });
   }
 
@@ -268,12 +280,22 @@ export function PermissionsPage() {
                         </label>
                         <div className="ml-5 space-y-1.5">
                           {group.pages.map((p) => (
-                            <PageCheck
-                              key={p.key}
-                              label={p.label}
-                              checked={pages.includes(p.key)}
-                              onChange={(v) => togglePage(p.key, v)}
-                            />
+                            <div key={p.key} className="space-y-1.5">
+                              <PageCheck
+                                label={p.label}
+                                checked={pages.includes(p.key)}
+                                onChange={(v) => togglePage(p.key, v)}
+                              />
+                              {p.key === 'analytics.history' && pages.includes('analytics.history') ? (
+                                <div className="ml-6">
+                                  <PageCheck
+                                    label={SETTINGS_PAGE_COPY.historyScopeAll}
+                                    checked={pages.includes('analytics.history.all')}
+                                    onChange={(v) => togglePage('analytics.history.all', v)}
+                                  />
+                                </div>
+                              ) : null}
+                            </div>
                           ))}
                         </div>
                       </div>

@@ -138,6 +138,7 @@ export type AppPageKey =
   | 'products.import'
   | 'analytics'
   | 'analytics.history'
+  | 'analytics.history.all'
   | 'analytics.delete'
   | 'taxonomy'
   | 'settings.accounts'
@@ -151,6 +152,7 @@ export const ALL_APP_PAGE_KEYS: AppPageKey[] = [
   'products.import',
   'analytics',
   'analytics.history',
+  'analytics.history.all',
   'analytics.delete',
   'taxonomy',
   'settings.accounts',
@@ -320,6 +322,16 @@ export function canAccessAnyPage(access: AccessPolicy, pages: AppPageKey[]): boo
 export function canDeleteAnalysis(access: AccessPolicy): boolean {
   if (access.isBootstrapAdmin) return true;
   return canAccessPage(access, 'analytics.delete');
+}
+
+/** 差评分析历史和对比分析历史是否可看所有人。未勾选时只能看自己。 */
+export function canViewAllAnalysisHistory(access: AccessPolicy): boolean {
+  return canAccessPage(access, 'analytics.history.all');
+}
+
+/** 与差评分析历史共用「查看全部数据」。 */
+export function canViewAllComparisons(access: AccessPolicy): boolean {
+  return canViewAllAnalysisHistory(access);
 }
 
 /** 有权限时的首页优先级（与侧栏 NAV 顺序一致） */

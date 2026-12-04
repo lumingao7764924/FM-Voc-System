@@ -539,6 +539,7 @@ export const SETTINGS_PAGE_COPY = {
   flagManageUsers: '账号与权限',
   pagesLabel: '页面权限',
   pagesAll: '全部页面',
+  historyScopeAll: '查看全部数据',
   pagesHint: '按导航勾选可进入的页面；大类仅作分组。',
   noAccess: '当前账号没有可访问的页面，请联系管理员。',
   forbidden: '没有权限访问该页面',

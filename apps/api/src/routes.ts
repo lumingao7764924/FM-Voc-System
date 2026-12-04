@@ -6,7 +6,7 @@ import type {
   AppUserUpsertInput,
   EncryptedEnvelope,
 } from '@voc/shared';
-import { canDeleteAnalysis } from '@voc/shared';
+import { canDeleteAnalysis, canViewAllAnalysisHistory, canViewAllComparisons } from '@voc/shared';
 import { env } from './config.js';
 import { clearSession, requireUser, sessionAesKey, sessionKeyFor } from './auth.js';
 import { decryptPayload, encryptPayload } from './crypto.js';
@@ -66,7 +66,7 @@ import {
 } from './access/store.js';
 import { loginWithGoogleCredential } from './googleAuth.js';
 import { googleEmailForUsername } from './access/googleAccounts.js';
-import { assertAnyPage, assertPage, loadAccessForSession } from './access/policy.js';
+import { assertAnyPage, assertPage, canSeeHistoryRecord, historyOwnerAliases, loadAccessForSession } from './access/policy.js';
 
 async function readJsonBody<T>(request: { body: unknown }, userKey?: Buffer): Promise<T> {
   const body = request.body as EncryptedEnvelope | T;
@@ -504,6 +504,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const result = await listAnalysisBatches({
       page: list.page,
       pageSize: list.pageSize,
+      owners: canViewAllAnalysisHistory(access) ? undefined : historyOwnerAliases(user.username),
     });
     return maybeEncrypt(result, sessionAesKey(user), enc);
   });
@@ -515,7 +516,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const enc = request.headers['x-voc-encrypted'] === '1';
     const { id } = request.params as { id: string };
     const detail = await getAnalysisBatchDetail(id);
-    if (!detail) {
+    if (!detail || !canSeeHistoryRecord(access, 'analysis', detail.createdBy, user.username)) {
       return reply.code(404).send({ error: 'not_found', message: '分析批次不存在或已过期' });
     }
     return maybeEncrypt(detail, sessionAesKey(user), enc);
@@ -528,6 +529,10 @@ export async function registerRoutes(app: FastifyInstance) {
     const enc = request.headers['x-voc-encrypted'] === '1';
     const { id } = request.params as { id: string };
     try {
+      const detail = await getAnalysisBatchDetail(id);
+      if (!detail || !canSeeHistoryRecord(access, 'analysis', detail.createdBy, user.username)) {
+        return reply.code(404).send({ error: 'not_found', message: '分析批次不存在或已过期' });
+      }
       const report = await buildAnalysisReport(id);
       if (!report) {
         return reply.code(404).send({ error: 'not_found', message: '分析批次不存在或已过期' });
@@ -550,6 +555,10 @@ export async function registerRoutes(app: FastifyInstance) {
     const enc = request.headers['x-voc-encrypted'] === '1';
     const { id } = request.params as { id: string };
     try {
+      const detail = await getAnalysisBatchDetail(id);
+      if (!detail || !canSeeHistoryRecord(access, 'analysis', detail.createdBy, user.username)) {
+        return reply.code(404).send({ error: 'not_found', message: '分析批次不存在或已过期' });
+      }
       const report = await buildAnalysisReport(id);
       if (!report) {
         return reply.code(404).send({ error: 'not_found', message: '分析批次不存在或已过期' });
@@ -625,6 +634,10 @@ export async function registerRoutes(app: FastifyInstance) {
     const enc = request.headers['x-voc-encrypted'] === '1';
     const { id } = request.params as { id: string };
     try {
+      const detail = await getAnalysisBatchDetail(id);
+      if (!detail || !canSeeHistoryRecord(access, 'analysis', detail.createdBy, user.username)) {
+        return reply.code(404).send({ error: 'not_found', message: '分析批次不存在或已过期' });
+      }
       const result = await deleteAnalysisBatch(id);
       return maybeEncrypt(result, sessionAesKey(user), enc);
     } catch (e) {
@@ -706,7 +719,11 @@ export async function registerRoutes(app: FastifyInstance) {
     const list = parseListQuery(request.query as Record<string, unknown>, {
       defaultPageSize: 20,
     });
-    const result = await listComparisons({ page: list.page, pageSize: list.pageSize });
+    const result = await listComparisons({
+      page: list.page,
+      pageSize: list.pageSize,
+      owners: canViewAllComparisons(access) ? undefined : historyOwnerAliases(user.username),
+    });
     return maybeEncrypt(result, sessionAesKey(user), enc);
   });
 
@@ -717,7 +734,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const enc = request.headers['x-voc-encrypted'] === '1';
     const { id } = request.params as { id: string };
     const report = await getComparison(id);
-    if (!report) {
+    if (!report || !canSeeHistoryRecord(access, 'comparison', report.createdBy, user.username)) {
       return reply.code(404).send({ error: 'not_found', message: '找不到该对比分析' });
     }
     return maybeEncrypt(report, sessionAesKey(user), enc);
@@ -734,6 +751,10 @@ export async function registerRoutes(app: FastifyInstance) {
     }
     const enc = request.headers['x-voc-encrypted'] === '1';
     const { id } = request.params as { id: string };
+    const existing = await getComparison(id);
+    if (!existing || !canSeeHistoryRecord(access, 'comparison', existing.createdBy, user.username)) {
+      return reply.code(404).send({ error: 'not_found', message: '找不到该对比分析' });
+    }
     await deleteComparison(id);
     return maybeEncrypt(
       { comparisonId: id, message: '已删除该对比' },
@@ -749,7 +770,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const enc = request.headers['x-voc-encrypted'] === '1';
     const { id } = request.params as { id: string };
     const report = await getComparison(id);
-    if (!report) {
+    if (!report || !canSeeHistoryRecord(access, 'comparison', report.createdBy, user.username)) {
       return reply.code(404).send({ error: 'not_found', message: '找不到该对比分析' });
     }
     const link = await createComparisonShareLink({
