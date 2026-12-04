@@ -84,6 +84,10 @@ export function sessionAesKey(user: SessionUser): Buffer {
   return deriveSessionKey(user.userId, user.tokenId);
 }
 
+export function sessionKeyFor(user: SessionUser): string {
+  return sessionAesKey(user).toString('base64url');
+}
+
 export async function requireUser(request: FastifyRequest): Promise<SessionUser> {
   assertCsrf(request);
   const user = await readSession(request);

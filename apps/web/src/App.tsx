@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChartColumn,
+  GitCompare,
   History,
   KeyRound,
   List,
@@ -24,6 +25,7 @@ import {
 import { apiFetch, setSessionKey } from './api';
 import { LoginPage } from './pages/LoginPage';
 import { SharedReportPage } from './pages/SharedReportPage';
+import { SharedComparisonPage } from './pages/SharedComparisonPage';
 import { TaskDock } from '@/components/task-dock';
 import { ToastHost } from '@/components/toast';
 import { WorkspaceTabBar } from '@/components/workspace-tab-bar';
@@ -121,6 +123,13 @@ const NAV_GROUPS: NavGroup[] = [
         icon: History,
         page: 'analytics.history',
         match: (p) => p === '/analytics/history' || p.startsWith('/analytics/history/'),
+      },
+      {
+        to: '/analytics/comparisons',
+        label: '对比分析历史',
+        icon: GitCompare,
+        page: 'analytics.history',
+        match: (p) => p === '/analytics/comparisons',
       },
       {
         to: '/taxonomy',
@@ -392,6 +401,7 @@ export function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/s/:token" element={<SharedReportPage />} />
+          <Route path="/c/:token" element={<SharedComparisonPage />} />
           <Route
             path="/"
             element={

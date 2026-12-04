@@ -11,7 +11,7 @@ import type {
   ReviewListItem,
   ReviewListResponse,
 } from '@voc/shared';
-import { ANALYTICS_COPY } from '@voc/shared';
+import { ANALYTICS_COPY, analysisBatchLabel } from '@voc/shared';
 import { Loader2, Sparkles } from 'lucide-react';
 import { apiFetch } from '@/api';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,7 @@ import {
   type ListFilterField,
 } from '@/components/list-filters';
 import { PageHeader, PageTitle } from '@/components/page-header';
+import { NamePromptDialog } from '@/components/name-prompt-dialog';
 import { TruncatedText } from '@/components/truncated-text';
 import {
   Select,
@@ -430,6 +431,7 @@ export function AnalyticsPage({ isActive: _isActive = true }: { isActive?: boole
   const drillGenRef = useRef(0);
 
   const [analyzeBusy, setAnalyzeBusy] = useState(false);
+  const [nameOpen, setNameOpen] = useState(false);
   const [analysisBatch, setAnalysisBatch] = useState<AnalysisBatchDetail | null>(null);
   const analyzePollRef = useRef<number | null>(null);
 
@@ -545,10 +547,7 @@ export function AnalyticsPage({ isActive: _isActive = true }: { isActive?: boole
                 title: ANALYTICS_COPY.analyzeDone,
                 description: `${detail.succeeded}/${detail.total} 成功 · 正式问题 ${detail.formalIssueCount}`,
               });
-              openPath(
-                `/analytics/batches/${batchId}`,
-                `差评报告 ${batchId.slice(0, 8)}`,
-              );
+              openPath(`/analytics/batches/${batchId}`, analysisBatchLabel(detail));
             }
           }
         } catch (e) {
@@ -572,21 +571,14 @@ export function AnalyticsPage({ isActive: _isActive = true }: { isActive?: boole
     [openPath],
   );
 
-  const startNegativeAnalysis = useCallback(async () => {
-    const max = 50;
-    const ok = window.confirm(
-      ANALYTICS_COPY.analyzeConfirm.replace('{max}', String(max)),
-    );
-    if (!ok) return;
+  const startNegativeAnalysis = useCallback(async (title: string) => {
+    setNameOpen(false);
     setAnalyzeBusy(true);
     setAnalysisBatch(null);
     try {
       const summary = await apiFetch<AnalysisBatchSummary>('/api/analysis/batches', {
         method: 'POST',
-        json: {
-          ...filters,
-          maxReviews: max,
-        },
+        json: { ...filters, title },
       });
       setAnalysisBatch({ ...summary, topIssues: [] });
       if (summary.total === 0) {
@@ -744,7 +736,7 @@ export function AnalyticsPage({ isActive: _isActive = true }: { isActive?: boole
               variant="secondary"
               className="gap-1.5"
               disabled={analyzeBusy || Boolean(overview?.emptyReason)}
-              onClick={() => void startNegativeAnalysis()}
+              onClick={() => setNameOpen(true)}
             >
               {analyzeBusy ? (
                 <Loader2 className="size-3.5 animate-spin" />
@@ -1154,6 +1146,19 @@ export function AnalyticsPage({ isActive: _isActive = true }: { isActive?: boole
           </div>
         </SheetContent>
       </Sheet>
+      <NamePromptDialog
+        open={nameOpen}
+        onOpenChange={setNameOpen}
+        title={ANALYTICS_COPY.analyzeNameTitle}
+        description={ANALYTICS_COPY.analyzeNameHint}
+        label={ANALYTICS_COPY.analyzeNameLabel}
+        placeholder={ANALYTICS_COPY.analyzeNamePlaceholder}
+        confirmText={
+          analyzeBusy ? ANALYTICS_COPY.analyzeRunning : ANALYTICS_COPY.analyzeNameConfirm
+        }
+        busy={analyzeBusy}
+        onConfirm={(name) => void startNegativeAnalysis(name)}
+      />
     </div>
   );
 }

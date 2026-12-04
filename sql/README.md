@@ -6,11 +6,11 @@
 
 | 数据集 | 对象 |
 |---|---|
-| `review_control` | `review_import_batch`, `review_import_error`, `source_row_hash_registry`, `import_publication_gate`, `import_publication`, **`app_user`**, **`app_user_access`** |
+| `review_control` | `review_import_batch`, `review_import_error`, `source_row_hash_registry`, `import_publication_gate`, `import_publication`, **`app_user`**, **`app_user_access`**, **`comparison_share_link`** |
 | `review_raw` | `raw_review_source` |
 | `review_core` | `fact_review`, `review_source_observation`, `dim_product_mapping`, `fact_review_media` |
 | `review_serving` | `v_review_current`, `v_review_media`（视图） |
-| `review_semantic` | **`dim_issue_taxonomy`**, **`analysis_batch`**, **`analysis_run`**, **`fact_review_segment`**, **`fact_review_issue`** |
+| `review_semantic` | **`dim_issue_taxonomy`**, **`analysis_batch`**, **`analysis_run`**, **`fact_review_segment`**, **`fact_review_issue`**, **`analysis_comparison`** |
 
 ## 在控制台执行
 
@@ -36,6 +36,7 @@ bq query --use_legacy_sql=false < sql/ddl/base_tables.sql
 | `ddl/009_analysis_batch.sql` | AI 分析批次历史（已并入 base） |
 | `ddl/010_analysis_run_review_id.sql` | 已有 analysis_run 表补 `review_id` 列 |
 | `ddl/011_report_share_link.sql` | 差评报告公开分享短链 |
+| `ddl/012_analysis_comparison.sql` | 对比分析快照 + 对比分享短链 |
 
 ```bash
 bq query --use_legacy_sql=false < sql/ddl/007_app_user_access.sql
@@ -43,4 +44,5 @@ bq query --use_legacy_sql=false < sql/ddl/008_analysis_run.sql
 bq query --use_legacy_sql=false < sql/ddl/009_analysis_batch.sql
 bq query --use_legacy_sql=false < sql/ddl/010_analysis_run_review_id.sql
 bq query --use_legacy_sql=false < sql/ddl/011_report_share_link.sql
+bq query --use_legacy_sql=false < sql/ddl/012_analysis_comparison.sql
 ```

@@ -12,6 +12,11 @@ import {
   normalizePageKeys,
 } from '@voc/shared';
 import { env } from '../config.js';
+import {
+  googleEmailForUsername,
+  legacyUsernameForEmail,
+  normalizeGoogleEmail,
+} from './googleAccounts.js';
 
 let bq: BigQuery | null = null;
 
@@ -88,7 +93,7 @@ export function toPolicy(user: StoredUser, access: StoredAccess): AccessPolicy {
   const pageKeys = access.pageKeys;
   return {
     userId: user.userId,
-    username: user.username,
+    username: googleEmailForUsername(user.username),
     displayName: user.displayName,
     brandKeys,
     countryCodes: access.countryCodes ?? [],
@@ -334,8 +339,7 @@ export async function findUserByUsername(username: string): Promise<{
   if (env.importDryRun) {
     ensureMemAdmin();
     const m = memUsers.get(key);
-    if (!m || !m.passwordHash) return null;
-    if (m.status !== 'active') return null;
+    if (!m || m.status !== 'active') return null;
     return { user: m, access: m.access };
   }
 
@@ -391,12 +395,22 @@ export async function findUserByUsername(username: string): Promise<{
   }
 }
 
+export async function findUserByGoogleEmail(email: string) {
+  const key = email.trim().toLowerCase();
+  if (!key) return null;
+  const direct = await findUserByUsername(key);
+  if (direct) return direct;
+  const legacy = legacyUsernameForEmail(key);
+  if (!legacy) return null;
+  return findUserByUsername(legacy);
+}
+
 export async function listUsers(): Promise<AppUserListItem[]> {
   if (env.importDryRun) {
     ensureMemAdmin();
     return [...memUsers.values()].map((m) => ({
       userId: m.userId,
-      username: m.username,
+      username: googleEmailForUsername(m.username),
       displayName: m.displayName,
       status: m.status,
       isBootstrapAdmin: m.isBootstrapAdmin,
@@ -430,7 +444,7 @@ export async function listUsers(): Promise<AppUserListItem[]> {
       : null;
     return {
       userId: user.userId,
-      username: user.username,
+      username: googleEmailForUsername(user.username),
       displayName: user.displayName,
       status: user.status,
       isBootstrapAdmin: user.isBootstrapAdmin,
@@ -463,8 +477,8 @@ export async function upsertUser(input: {
   pageKeys: AppPageKey[] | '*';
   actorId: string;
 }): Promise<AppUserListItem> {
-  const username = input.username.trim().toLowerCase();
-  if (!username) throw Object.assign(new Error('用户名不能为空'), { statusCode: 400 });
+  const email = normalizeGoogleEmail(input.username);
+  const username = legacyUsernameForEmail(email) ?? email;
 
   const now = new Date().toISOString();
   const userId = input.userId?.trim() || `usr_${username.replace(/[^a-z0-9_]/gi, '_')}`;
@@ -478,12 +492,28 @@ export async function upsertUser(input: {
 
   if (env.importDryRun) {
     ensureMemAdmin();
-    const existing = [...memUsers.values()].find((u) => u.userId === userId || u.username === username);
+    const matches = [...memUsers.values()].filter(
+      (u) => u.userId === userId || u.username === username || u.username === email,
+    );
+    const self = input.userId ? matches.find((u) => u.userId === input.userId) : undefined;
+    const conflict = matches.find((u) => !self || u.userId !== self.userId);
+    if (!input.userId && matches.length > 0) {
+      throw Object.assign(new Error('该 Google 邮箱已开通'), { statusCode: 400 });
+    }
+    if (conflict) {
+      throw Object.assign(new Error('该 Google 邮箱已被其他账号使用'), { statusCode: 400 });
+    }
+    const existing = self;
     let passwordHash = existing?.passwordHash ?? '';
     if (input.password?.trim()) {
       passwordHash = await hashPassword(input.password.trim());
     } else if (!passwordHash) {
-      throw Object.assign(new Error('新建账号必须设置密码'), { statusCode: 400 });
+      passwordHash = await hashPassword(randomUUID());
+    }
+    const displayName =
+      input.displayName !== undefined ? input.displayName : (existing?.displayName ?? null);
+    if (existing?.isBootstrapAdmin) {
+      throw Object.assign(new Error('超级管理员账号不可编辑或修改权限'), { statusCode: 403 });
     }
     const access: StoredAccess = {
       accessId: existing?.access.accessId ?? `acc_${userId}_v1`,
@@ -499,7 +529,7 @@ export async function upsertUser(input: {
     const user: MemUser = {
       userId,
       username,
-      displayName: input.displayName ?? null,
+      displayName,
       passwordHash,
       status,
       isBootstrapAdmin: existing?.isBootstrapAdmin ?? false,
@@ -508,10 +538,11 @@ export async function upsertUser(input: {
     if (existing && existing.username !== username) memUsers.delete(existing.username);
     memUsers.set(username, user);
     invalidateAccessCache(username);
+    invalidateAccessCache(email);
     if (existing?.username) invalidateAccessCache(existing.username);
     return {
       userId,
-      username,
+      username: googleEmailForUsername(username),
       displayName: user.displayName,
       status,
       isBootstrapAdmin: user.isBootstrapAdmin,
@@ -528,26 +559,46 @@ export async function upsertUser(input: {
   const [existingRows] = await getBq().query({
     query: `
       ${latestUserAccessCte(project)}
-      SELECT u.user_id, u.username, u.password_hash, u.is_bootstrap_admin,
+      SELECT u.user_id, u.username, u.display_name, u.password_hash, u.is_bootstrap_admin,
         a.policy_version
       FROM latest_user u
       LEFT JOIN latest_access a ON a.user_id = u.user_id
-      WHERE (u.user_id = @userId OR LOWER(u.username) = @username)
+      WHERE (
+          u.user_id = @userId
+          OR LOWER(u.username) = @username
+          OR LOWER(u.username) = @email
+        )
         AND IFNULL(u.status, 'active') != 'deleted'
-      LIMIT 1
     `,
-    params: { userId, username },
+    params: { userId, username, email },
   });
-  const existing = (existingRows as Record<string, unknown>[])[0];
+  const rows = existingRows as Record<string, unknown>[];
+  const self = input.userId
+    ? rows.find((r) => String(r.user_id) === input.userId)
+    : undefined;
+  const conflict = rows.find((r) => !self || String(r.user_id) !== String(self.user_id));
+  if (!input.userId && rows.length > 0) {
+    throw Object.assign(new Error('该 Google 邮箱已开通'), { statusCode: 400 });
+  }
+  if (conflict) {
+    throw Object.assign(new Error('该 Google 邮箱已被其他账号使用'), { statusCode: 400 });
+  }
+  const existing = self;
   let passwordHash = existing ? String(existing.password_hash ?? '') : '';
   if (input.password?.trim()) {
     passwordHash = await hashPassword(input.password.trim());
   } else if (!passwordHash) {
-    throw Object.assign(new Error('新建账号必须设置密码'), { statusCode: 400 });
+    passwordHash = await hashPassword(randomUUID());
   }
 
   const isBootstrapAdmin = existing ? Boolean(existing.is_bootstrap_admin) : false;
   const resolvedUserId = existing ? String(existing.user_id) : userId;
+  const displayName =
+    input.displayName !== undefined
+      ? input.displayName
+      : existing?.display_name != null
+        ? String(existing.display_name)
+        : null;
 
   if (existing && isBootstrapAdmin) {
     throw Object.assign(new Error('超级管理员账号不可编辑或修改权限'), { statusCode: 403 });
@@ -558,7 +609,7 @@ export async function upsertUser(input: {
   await writeUserRow({
     userId: resolvedUserId,
     username,
-    displayName: input.displayName ?? null,
+    displayName,
     passwordHash,
     status,
     isBootstrapAdmin,
@@ -581,12 +632,13 @@ export async function upsertUser(input: {
   });
 
   invalidateAccessCache(username);
+  invalidateAccessCache(email);
   if (existing?.username) invalidateAccessCache(String(existing.username));
 
   return {
     userId: resolvedUserId,
-    username,
-    displayName: input.displayName ?? null,
+    username: googleEmailForUsername(username),
+    displayName,
     status,
     isBootstrapAdmin,
     brandKeys: brands.includes('*') ? '*' : brands,

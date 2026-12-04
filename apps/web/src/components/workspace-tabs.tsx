@@ -19,12 +19,20 @@ export type WorkspaceTab =
   | { key: 'history'; kind: 'history'; title: string; path: string }
   | { key: 'analytics'; kind: 'analytics'; title: string; path: string }
   | { key: 'analysis-history'; kind: 'analysis-history'; title: string; path: string }
+  | { key: 'comparison-history'; kind: 'comparison-history'; title: string; path: string }
   | {
       key: string;
       kind: 'analysis-report';
       title: string;
       path: string;
       batchId: string;
+    }
+  | {
+      key: string;
+      kind: 'comparison-report';
+      title: string;
+      path: string;
+      comparisonId: string;
     }
   | { key: 'taxonomy'; kind: 'taxonomy'; title: string; path: string }
   | { key: 'settings-accounts'; kind: 'settings-accounts'; title: string; path: string }
@@ -91,6 +99,13 @@ const ANALYSIS_HISTORY_TAB: WorkspaceTab = {
   path: '/analytics/history',
 };
 
+const COMPARISON_HISTORY_TAB: WorkspaceTab = {
+  key: 'comparison-history',
+  kind: 'comparison-history',
+  title: '对比分析历史',
+  path: '/analytics/comparisons',
+};
+
 const TAXONOMY_TAB: WorkspaceTab = {
   key: 'taxonomy',
   kind: 'taxonomy',
@@ -142,6 +157,20 @@ function tabFromPath(pathname: string, title?: string): WorkspaceTab | null {
       path: `/analytics/batches/${batchId}`,
       title: title ?? `差评报告 ${batchId.slice(0, 8)}`,
     };
+  }
+  const comparison = pathname.match(/^\/analytics\/comparisons\/([^/]+)$/);
+  if (comparison) {
+    const comparisonId = comparison[1]!;
+    return {
+      key: `comparison-report:${comparisonId}`,
+      kind: 'comparison-report',
+      comparisonId,
+      path: `/analytics/comparisons/${comparisonId}`,
+      title: title ?? '对比分析',
+    };
+  }
+  if (pathname === '/analytics/comparisons') {
+    return COMPARISON_HISTORY_TAB;
   }
   if (pathname === '/analytics/history' || pathname.startsWith('/analytics/history/')) {
     return ANALYSIS_HISTORY_TAB;

@@ -12,6 +12,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   Sheet,
   SheetContent,
   SheetFooter,
@@ -28,9 +35,7 @@ export function AccountsPage() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<AppUserListItem | null>(null);
   const [form, setForm] = useState({
-    username: '',
-    displayName: '',
-    password: '',
+    email: '',
     status: 'active' as 'active' | 'disabled',
   });
   const [busy, setBusy] = useState(false);
@@ -63,7 +68,7 @@ export function AccountsPage() {
   function openCreate() {
     if (busy || deletingId) return;
     setEditing(null);
-    setForm({ username: '', displayName: '', password: '', status: 'active' });
+    setForm({ email: '', status: 'active' });
     setSheetOpen(true);
   }
 
@@ -71,9 +76,7 @@ export function AccountsPage() {
     if (busy || deletingId) return;
     setEditing(u);
     setForm({
-      username: u.username,
-      displayName: u.displayName ?? '',
-      password: '',
+      email: u.username,
       status: u.status === 'disabled' ? 'disabled' : 'active',
     });
     setSheetOpen(true);
@@ -84,17 +87,15 @@ export function AccountsPage() {
     if (busy) return;
     setBusy(true);
     try {
-      if (!editing && !form.password.trim()) {
+      if (!form.email.trim()) {
         toast({
-          title: SETTINGS_PAGE_COPY.passwordRequired,
+          title: SETTINGS_PAGE_COPY.emailRequired,
           variant: 'destructive',
         });
         return;
       }
       const body: AppUserUpsertInput = {
-        username: form.username.trim(),
-        displayName: form.displayName.trim() || null,
-        password: form.password.trim() || undefined,
+        username: form.email.trim(),
         status: form.status,
         brandKeys: editing?.brandKeys ?? [],
         pageKeys: editing?.pageKeys ?? [],
@@ -151,7 +152,7 @@ export function AccountsPage() {
 
   const columns: DataTableColumn<AppUserListItem>[] = [
     {
-      id: 'username',
+      id: 'email',
       header: SETTINGS_PAGE_COPY.colUsername,
       cell: (r) => (
         <span className="font-medium">
@@ -163,11 +164,6 @@ export function AccountsPage() {
           ) : null}
         </span>
       ),
-    },
-    {
-      id: 'display',
-      header: SETTINGS_PAGE_COPY.colDisplayName,
-      cell: (r) => r.displayName || '—',
     },
     {
       id: 'status',
@@ -226,6 +222,7 @@ export function AccountsPage() {
           </Button>
         }
       />
+      <p className="text-sm text-muted-foreground">{SETTINGS_PAGE_COPY.accountsHint}</p>
       <DataTable
         columns={columns}
         rows={items}
@@ -250,45 +247,38 @@ export function AccountsPage() {
           <form className="flex min-h-0 flex-1 flex-col" onSubmit={(e) => void onSave(e)}>
             <fieldset disabled={busy} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
               <div>
-                <Label>用户名</Label>
+                <Label htmlFor="account-email">Google 邮箱</Label>
                 <Input
-                  value={form.username}
-                  disabled={Boolean(editing) || busy}
-                  onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
+                  id="account-email"
+                  type="email"
+                  value={form.email}
+                  disabled={busy}
+                  autoComplete="off"
+                  placeholder="name@gmail.com"
+                  onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
                   required
                 />
               </div>
               <div>
-                <Label>显示名</Label>
-                <Input
-                  value={form.displayName}
-                  onChange={(e) => setForm((f) => ({ ...f, displayName: e.target.value }))}
-                />
-              </div>
-              <div>
-                <Label>{editing ? '新密码（留空不改）' : '密码'}</Label>
-                <Input
-                  type="password"
-                  value={form.password}
-                  onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-                  required={!editing}
-                />
-              </div>
-              <div>
                 <Label>状态</Label>
-                <select
-                  className="flex h-10 w-full rounded-md border border-input bg-transparent px-3 text-sm disabled:opacity-50"
+                <Select
                   value={form.status}
-                  onChange={(e) =>
+                  disabled={busy}
+                  onValueChange={(value) =>
                     setForm((f) => ({
                       ...f,
-                      status: e.target.value === 'disabled' ? 'disabled' : 'active',
+                      status: value === 'disabled' ? 'disabled' : 'active',
                     }))
                   }
                 >
-                  <option value="active">{SETTINGS_PAGE_COPY.active}</option>
-                  <option value="disabled">{SETTINGS_PAGE_COPY.disabled}</option>
-                </select>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="active">{SETTINGS_PAGE_COPY.active}</SelectItem>
+                    <SelectItem value="disabled">{SETTINGS_PAGE_COPY.disabled}</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </fieldset>
             <SheetFooter className="border-t px-6 py-3">

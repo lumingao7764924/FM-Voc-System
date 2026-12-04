@@ -38,6 +38,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     try {
       const me = await apiFetch<AuthMeResponse>('/api/auth/me');
+      setSessionKey(me.sessionKey);
       setAccess(me.access);
       setUsername(me.username);
     } catch {
@@ -79,11 +80,14 @@ export function useAuth() {
 export function usePageAccess(pathname: string) {
   const { access, loading, homePath, can } = useAuth();
   const page = pathToPageKey(pathname);
+  const reportPath =
+    pathname.startsWith('/analytics/batches/') ||
+    /^\/analytics\/comparisons\/[^/]+$/.test(pathname);
   // 报告页：有「评论分析」或「差评分析历史」任一即可
   const allowed =
     page == null
       ? true
-      : pathname.startsWith('/analytics/batches/')
+      : reportPath
         ? can('analytics') || can('analytics.history')
         : can(page);
   return { loading, allowed, page, homePath, access };

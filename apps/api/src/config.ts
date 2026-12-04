@@ -13,13 +13,17 @@ function required(name: string, fallback?: string): string {
   return v;
 }
 
+const corsOrigin = process.env.CORS_ORIGIN ?? 'http://localhost:5173';
+
 export const env = {
   port: Number(process.env.PORT ?? 8787),
   host: process.env.HOST ?? '0.0.0.0',
   nodeEnv: process.env.NODE_ENV ?? 'development',
-  corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
+  corsOrigin,
   authUsername: required('AUTH_USERNAME', 'admin'),
   authPassword: required('AUTH_PASSWORD', '123456'),
+  /** Google 登录弹窗。只核对 JavaScript 来源，不使用重定向 URI。 */
+  googleClientId: (process.env.GOOGLE_CLIENT_ID ?? '').trim(),
   jwtSecret: required('JWT_SECRET', 'dev-change-me-jwt-secret-use-long-random-string'),
   sessionCryptoSecret: required(
     'SESSION_CRYPTO_SECRET',
@@ -29,11 +33,17 @@ export const env = {
   gcpProjectId: process.env.GCP_PROJECT_ID ?? 'feimei-product-voc',
   gcsRawBucket: process.env.GCS_RAW_BUCKET ?? 'feimei-product-voc-raw',
   importDryRun: (process.env.IMPORT_DRY_RUN ?? 'true') === 'true',
-  /** 单次「差评分析」最多处理条数（控 token / 成本） */
-  analysisMaxReviews: Math.min(
-    200,
-    Math.max(1, Number(process.env.ANALYSIS_MAX_REVIEWS ?? 50)),
-  ),
+  /**
+   * 单次「差评分析」条数上限。未设置或 ≤0 表示按当前筛选全量。
+   * 需要控成本时再设 ANALYSIS_MAX_REVIEWS。
+   */
+  analysisMaxReviews: (() => {
+    const raw = (process.env.ANALYSIS_MAX_REVIEWS ?? '').trim();
+    if (!raw) return 0;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.floor(n);
+  })(),
   /** PackyCode / OpenAI 兼容；未配置时用 stub */
   llmApiKey: process.env.LLM_API_KEY ?? '',
   llmBaseUrl: (process.env.LLM_BASE_URL ?? '').replace(/\/$/, ''),

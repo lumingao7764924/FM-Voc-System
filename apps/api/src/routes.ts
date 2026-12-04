@@ -1,14 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import type {
   AnalysisBatchCreateInput,
+  AnalysisComparisonCreateInput,
   AppUserAccessUpdateInput,
   AppUserUpsertInput,
   EncryptedEnvelope,
-  LoginRequest,
 } from '@voc/shared';
 import { canDeleteAnalysis } from '@voc/shared';
 import { env } from './config.js';
-import { clearSession, issueSession, requireUser, sessionAesKey } from './auth.js';
+import { clearSession, requireUser, sessionAesKey, sessionKeyFor } from './auth.js';
 import { decryptPayload, encryptPayload } from './crypto.js';
 import { createImportBatch } from './import/service.js';
 import { enqueueImportJob } from './import/queue.js';
@@ -36,6 +36,18 @@ import {
   deleteAnalysisBatch,
   listAnalysisBatches,
 } from './analysis/store.js';
+import { ComparisonError, createAnalysisComparison } from './analysis/compare.js';
+import {
+  clearStoredComparisons,
+  deleteComparison,
+  getComparison,
+  listComparisons,
+} from './analysis/comparisonStore.js';
+import {
+  clearComparisonShares,
+  createComparisonShareLink,
+  getComparisonShareLink,
+} from './analysis/comparisonShareStore.js';
 import { listTaxonomy } from './taxonomy/store.js';
 import {
   processTaxonomyUpload,
@@ -48,14 +60,12 @@ import { parseListQuery, queryStr } from './listQuery.js';
 import type { IssueTaxonomyUpsertInput } from '@voc/shared';
 import {
   ensureSeedAdmin,
-  findUserByUsername,
   listUsers,
   deleteUser,
-  resetUserPassword,
-  toPolicy,
   upsertUser,
-  verifyPassword,
 } from './access/store.js';
+import { loginWithGoogleCredential } from './googleAuth.js';
+import { googleEmailForUsername } from './access/googleAccounts.js';
 import { assertAnyPage, assertPage, loadAccessForSession } from './access/policy.js';
 
 async function readJsonBody<T>(request: { body: unknown }, userKey?: Buffer): Promise<T> {
@@ -88,22 +98,21 @@ export async function registerRoutes(app: FastifyInstance) {
     project: env.gcpProjectId,
   }));
 
-  app.post('/api/auth/login', async (request, reply) => {
-    const body = (request.body ?? {}) as LoginRequest;
-    const username = (body.username ?? '').trim();
-    const password = body.password ?? '';
-    const found = await findUserByUsername(username);
-    if (!found || !(await verifyPassword(password, found.user.passwordHash))) {
-      return reply.code(401).send({ error: 'unauthorized', message: '用户名或密码错误' });
+  app.get('/api/auth/config', async () => ({
+    googleClientId: env.googleClientId,
+  }));
+
+  app.post('/api/auth/google', async (request, reply) => {
+    const body = (request.body ?? {}) as { credential?: string };
+    try {
+      return await loginWithGoogleCredential(body.credential ?? '', reply);
+    } catch (err) {
+      const code = (err as { statusCode?: number }).statusCode ?? 401;
+      return reply.code(code).send({
+        error: code === 400 ? 'bad_request' : 'unauthorized',
+        message: err instanceof Error ? err.message : 'Google 登录失败',
+      });
     }
-    const access = toPolicy(found.user, found.access);
-    const session = await issueSession(reply, found.user.username, found.user.userId);
-    return {
-      userId: session.userId,
-      username: session.username,
-      sessionKey: session.sessionKey,
-      access,
-    };
   });
 
   app.post('/api/auth/logout', async (request, reply) => {
@@ -115,7 +124,12 @@ export async function registerRoutes(app: FastifyInstance) {
     try {
       const user = await requireUser(request);
       const access = await loadAccessForSession(user);
-      return { userId: user.userId, username: user.username, access };
+      return {
+        userId: user.userId,
+        username: access.username,
+        sessionKey: sessionKeyFor(user),
+        access,
+      };
     } catch {
       return reply.code(401).send({ error: 'unauthorized', message: 'Not logged in' });
     }
@@ -208,24 +222,6 @@ export async function registerRoutes(app: FastifyInstance) {
       return reply.code(code).send({
         error: code === 400 ? 'bad_request' : 'user_failed',
         message: err instanceof Error ? err.message : 'Update access failed',
-      });
-    }
-  });
-
-  app.post('/api/admin/users/:userId/password', async (request, reply) => {
-    const user = await requireUser(request);
-    const access = await loadAccessForSession(user);
-    assertPage(access, 'settings.accounts');
-    const { userId } = request.params as { userId: string };
-    const body = await readJsonBody<{ password: string }>(request, sessionAesKey(user));
-    try {
-      await resetUserPassword(userId, body.password ?? '', user.userId);
-      return { ok: true };
-    } catch (err) {
-      const code = (err as Error & { statusCode?: number }).statusCode ?? 500;
-      return reply.code(code).send({
-        error: code === 400 ? 'bad_request' : 'user_failed',
-        message: err instanceof Error ? err.message : 'Reset password failed',
       });
     }
   });
@@ -481,16 +477,17 @@ export async function registerRoutes(app: FastifyInstance) {
       const summary = await createAnalysisBatch({
         filters: body ?? {},
         access,
-        createdBy: user.username,
+        createdBy: googleEmailForUsername(user.username),
       });
       if (summary.total > 0) {
         enqueueAnalysisBatch(summary.batchId);
       }
       return maybeEncrypt(summary, sessionAesKey(user), enc);
     } catch (e) {
-      const err = e as { message?: string };
-      return reply.code(500).send({
-        error: 'analysis_batch_failed',
+      const err = e as { message?: string; statusCode?: number };
+      const code = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+      return reply.code(code).send({
+        error: code === 400 ? 'bad_request' : 'analysis_batch_failed',
         message: err.message || 'Create analysis batch failed',
       });
     }
@@ -559,7 +556,7 @@ export async function registerRoutes(app: FastifyInstance) {
       }
       const link = await createReportShareLink({
         batchId: id,
-        createdBy: user.username,
+        createdBy: googleEmailForUsername(user.username),
       });
       return maybeEncrypt(
         {
@@ -652,6 +649,8 @@ export async function registerRoutes(app: FastifyInstance) {
     const enc = request.headers['x-voc-encrypted'] === '1';
     try {
       const result = await clearAnalysisArtifacts();
+      await clearStoredComparisons();
+      await clearComparisonShares();
       const bqPart = result.bigQuery
         ? `BQ 批次 ${result.bigQuery.batch} / run ${result.bigQuery.analysisRun} / 片段 ${result.bigQuery.segment} / 问题 ${result.bigQuery.issue}`
         : '干跑仅清内存';
@@ -672,6 +671,112 @@ export async function registerRoutes(app: FastifyInstance) {
         message: err.message || 'Clear analysis artifacts failed',
       });
     }
+  });
+
+  app.post('/api/analysis/comparisons', async (request, reply) => {
+    const user = await requireUser(request);
+    const access = await loadAccessForSession(user);
+    assertAnyPage(access, ['analytics', 'analytics.history']);
+    const enc = request.headers['x-voc-encrypted'] === '1';
+    try {
+      const body = await readJsonBody<AnalysisComparisonCreateInput>(request, sessionAesKey(user));
+      const report = await createAnalysisComparison({
+        leftBatchId: body?.leftBatchId ?? '',
+        rightBatchId: body?.rightBatchId ?? '',
+        title: body?.title ?? '',
+        createdBy: googleEmailForUsername(user.username),
+      });
+      return maybeEncrypt(report, sessionAesKey(user), enc);
+    } catch (e) {
+      const err = e instanceof ComparisonError ? e : (e as { message?: string; statusCode?: number });
+      const code =
+        err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+      return reply.code(code).send({
+        error: code === 404 ? 'not_found' : code === 400 ? 'bad_request' : 'comparison_failed',
+        message: err.message || 'Create comparison failed',
+      });
+    }
+  });
+
+  app.get('/api/analysis/comparisons', async (request, reply) => {
+    const user = await requireUser(request);
+    const access = await loadAccessForSession(user);
+    assertAnyPage(access, ['analytics', 'analytics.history']);
+    const enc = request.headers['x-voc-encrypted'] === '1';
+    const list = parseListQuery(request.query as Record<string, unknown>, {
+      defaultPageSize: 20,
+    });
+    const result = await listComparisons({ page: list.page, pageSize: list.pageSize });
+    return maybeEncrypt(result, sessionAesKey(user), enc);
+  });
+
+  app.get('/api/analysis/comparisons/:id', async (request, reply) => {
+    const user = await requireUser(request);
+    const access = await loadAccessForSession(user);
+    assertAnyPage(access, ['analytics', 'analytics.history']);
+    const enc = request.headers['x-voc-encrypted'] === '1';
+    const { id } = request.params as { id: string };
+    const report = await getComparison(id);
+    if (!report) {
+      return reply.code(404).send({ error: 'not_found', message: '找不到该对比分析' });
+    }
+    return maybeEncrypt(report, sessionAesKey(user), enc);
+  });
+
+  app.delete('/api/analysis/comparisons/:id', async (request, reply) => {
+    const user = await requireUser(request);
+    const access = await loadAccessForSession(user);
+    if (!canDeleteAnalysis(access)) {
+      return reply.code(403).send({
+        error: 'forbidden',
+        message: '需要「删除 AI 分析」权限',
+      });
+    }
+    const enc = request.headers['x-voc-encrypted'] === '1';
+    const { id } = request.params as { id: string };
+    await deleteComparison(id);
+    return maybeEncrypt(
+      { comparisonId: id, message: '已删除该对比' },
+      sessionAesKey(user),
+      enc,
+    );
+  });
+
+  app.post('/api/analysis/comparisons/:id/share', async (request, reply) => {
+    const user = await requireUser(request);
+    const access = await loadAccessForSession(user);
+    assertAnyPage(access, ['analytics', 'analytics.history']);
+    const enc = request.headers['x-voc-encrypted'] === '1';
+    const { id } = request.params as { id: string };
+    const report = await getComparison(id);
+    if (!report) {
+      return reply.code(404).send({ error: 'not_found', message: '找不到该对比分析' });
+    }
+    const link = await createComparisonShareLink({
+      comparisonId: id,
+      createdBy: googleEmailForUsername(user.username),
+    });
+    return maybeEncrypt(
+      { token: link.token, path: `/c/${link.token}`, expiresAt: link.expiresAt },
+      sessionAesKey(user),
+      enc,
+    );
+  });
+
+  app.get('/api/public/comparison-shares/:token', async (request, reply) => {
+    const { token } = request.params as { token: string };
+    const link = await getComparisonShareLink(token);
+    if (!link) {
+      return reply.code(410).send({ error: 'share_expired', message: '分享链接已过期或无效' });
+    }
+    const report = await getComparison(link.comparisonId);
+    if (!report) {
+      return reply.code(404).send({ error: 'not_found', message: '找不到该对比分析' });
+    }
+    return {
+      report: { ...report, leftBatchId: '', rightBatchId: '' },
+      expiresAt: link.expiresAt,
+    };
   });
 
   app.post('/api/reviews/sync-mapping', async (request, reply) => {

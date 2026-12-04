@@ -207,7 +207,6 @@ export function PermissionsPage() {
                   {editableItems.map((u) => (
                     <SelectItem key={u.userId} value={u.userId}>
                       {u.username}
-                      {u.displayName ? ` · ${u.displayName}` : ''}
                     </SelectItem>
                   ))}
                 </SelectContent>

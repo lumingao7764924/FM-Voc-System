@@ -66,7 +66,7 @@ function getBq(): BigQuery {
 }
 
 function isBlankText(text: string | null): boolean {
-  return !text || text.trim().length < 2;
+  return !text || text.trim().length === 0;
 }
 
 function normalizeBrandKey(raw: string | null | undefined): string {
@@ -158,13 +158,10 @@ function primaryCause(
   noTarget: boolean,
   blankText: boolean,
 ): { major: string; minor: string; evidenceQuote: string | null } {
+  if (blankText) return { major: OTHER_MAJOR, minor: OTHER_MINOR, evidenceQuote: null };
   if (noTarget) return { major: UNATTR_MAJOR, minor: UNATTR_MINOR, evidenceQuote: null };
   if (!issues.length) {
-    return {
-      major: OTHER_MAJOR,
-      minor: blankText ? OTHER_MINOR : '未命中分类',
-      evidenceQuote: null,
-    };
+    return { major: OTHER_MAJOR, minor: '未命中分类', evidenceQuote: null };
   }
   const first = issues[0]!;
   const l2 = taxonomyName(first.issue_l2_id, byId);

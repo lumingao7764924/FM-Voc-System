@@ -5,16 +5,19 @@ import type {
   AnalysisBatchSummary,
   AnalysisClearResult,
   AnalysisBatchDeleteResult,
+  AnalysisComparisonResponse,
 } from '@voc/shared';
 import {
   ANALYSIS_HISTORY_COPY,
   ANALYTICS_COPY,
+  analysisBatchLabel,
   canDeleteAnalysis,
 } from '@voc/shared';
-import { Loader2, Trash2 } from 'lucide-react';
+import { GitCompare, Loader2, Trash2 } from 'lucide-react';
 import { apiFetch } from '@/api';
 import { PageHeader, PageTitle } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/components/toast';
 import { useAuth } from '@/hooks/use-auth';
 import { usePageRefresh, notifyPageRefresh } from '@/hooks/use-page-refresh';
@@ -22,6 +25,11 @@ import { useWorkspaceTabs } from '@/components/workspace-tabs';
 import { buildListQuery } from '@/lib/list-query';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { NamePromptDialog } from '@/components/name-prompt-dialog';
+
+function isDone(status: AnalysisBatchStatus) {
+  return status === 'succeeded' || status === 'partial';
+}
 
 const STATUS_LABEL: Record<AnalysisBatchStatus, string> = {
   queued: ANALYSIS_HISTORY_COPY.statusQueued,
@@ -56,6 +64,9 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearBusy, setClearBusy] = useState(false);
+  const [picked, setPicked] = useState<AnalysisBatchSummary[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareBusy, setCompareBusy] = useState(false);
   const loadGenRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -70,6 +81,7 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
       try {
         const res = await apiFetch<AnalysisBatchListResponse>(
           `/api/analysis/batches?${buildListQuery({ page, pageSize })}`,
+          { cache: 'no-store' },
         );
         if (gen !== loadGenRef.current) return;
         setItems(res.items);
@@ -119,6 +131,8 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
         { method: 'DELETE' },
       );
       toast({ title: ANALYSIS_HISTORY_COPY.deleteOneOk, description: res.message });
+      setItems((prev) => prev.filter((b) => b.batchId !== batchId));
+      setTotal((n) => Math.max(0, n - 1));
       notifyPageRefresh('/analytics/history');
       await load(false);
     } catch (e) {
@@ -145,6 +159,8 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
         json: {},
       });
       toast({ title: ANALYTICS_COPY.clearAnalysisOk, description: res.message });
+      setItems([]);
+      setTotal(0);
       setPage(1);
       notifyPageRefresh('/analytics/history');
       await load(false);
@@ -160,13 +176,83 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
   }
 
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const orderedPick = [...picked].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  function togglePick(batch: AnalysisBatchSummary) {
+    if (!isDone(batch.status)) {
+      toast({ title: ANALYSIS_HISTORY_COPY.compareOnlyDone });
+      return;
+    }
+    const exists = picked.some((item) => item.batchId === batch.batchId);
+    if (!exists && picked.length >= 2) {
+      toast({ title: ANALYSIS_HISTORY_COPY.compareMax });
+      return;
+    }
+    setPicked((prev) =>
+      exists ? prev.filter((item) => item.batchId !== batch.batchId) : [...prev, batch],
+    );
+  }
+
+  function openCompare() {
+    if (picked.length !== 2) {
+      toast({ title: ANALYSIS_HISTORY_COPY.compareNeedTwo });
+      return;
+    }
+    setCompareOpen(true);
+  }
+
+  async function submitCompare(name: string) {
+    const left = orderedPick[0];
+    const right = orderedPick[1];
+    if (!left || !right) return;
+    setCompareBusy(true);
+    try {
+      const report = await apiFetch<AnalysisComparisonResponse>('/api/analysis/comparisons', {
+        method: 'POST',
+        json: {
+          leftBatchId: left.batchId,
+          rightBatchId: right.batchId,
+          title: name,
+        },
+      });
+      setCompareOpen(false);
+      setPicked([]);
+      toast({ title: ANALYSIS_HISTORY_COPY.compareStarted, description: report.title });
+      notifyPageRefresh('/analytics/comparisons');
+      openPath(`/analytics/comparisons/${report.comparisonId}`, report.title);
+    } catch (e) {
+      toast({
+        title: ANALYSIS_HISTORY_COPY.compareFailed,
+        description: e instanceof Error ? e.message : undefined,
+        variant: 'destructive',
+      });
+    } finally {
+      setCompareBusy(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={<PageTitle>{ANALYSIS_HISTORY_COPY.pageTitle}</PageTitle>}
         actions={
-          canDelete ? (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="gap-1.5"
+              disabled={compareBusy || picked.length !== 2}
+              onClick={openCompare}
+            >
+              {compareBusy ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <GitCompare className="size-3.5" />
+              )}
+              {compareBusy ? ANALYSIS_HISTORY_COPY.compareBusy : ANALYSIS_HISTORY_COPY.compare}
+            </Button>
+            {canDelete ? (
             <Button
               type="button"
               size="sm"
@@ -184,7 +270,8 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
                 ? ANALYTICS_COPY.clearAnalysisBusy
                 : ANALYSIS_HISTORY_COPY.clearAll}
             </Button>
-          ) : null
+            ) : null}
+          </>
         }
       />
       <p className="text-sm text-muted-foreground">{ANALYSIS_HISTORY_COPY.pageHint}</p>
@@ -205,6 +292,10 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
               <tr>
+                <th className="w-10 px-3 py-2 font-medium">
+                  <span className="sr-only">{ANALYSIS_HISTORY_COPY.compare}</span>
+                </th>
+                <th className="px-3 py-2 font-medium">{ANALYSIS_HISTORY_COPY.colName}</th>
                 <th className="px-3 py-2 font-medium">{ANALYSIS_HISTORY_COPY.colTime}</th>
                 <th className="px-3 py-2 font-medium">{ANALYSIS_HISTORY_COPY.colStatus}</th>
                 <th className="px-3 py-2 font-medium tabular-nums">
@@ -220,17 +311,26 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
               </tr>
             </thead>
             <tbody className="divide-y">
-              {items.map((b) => (
+              {items.map((b) => {
+                const label = analysisBatchLabel(b);
+                const selected = picked.some((item) => item.batchId === b.batchId);
+                return (
                 <tr
                   key={b.batchId}
-                  className="cursor-pointer hover:bg-muted/30"
-                  onClick={() =>
-                    openPath(
-                      `/analytics/batches/${b.batchId}`,
-                      `差评报告 ${b.batchId.slice(0, 8)}`,
-                    )
-                  }
+                  className={selected ? 'cursor-pointer bg-accent/40' : 'cursor-pointer hover:bg-muted/30'}
+                  onClick={() => openPath(`/analytics/batches/${b.batchId}`, label)}
                 >
+                  <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                    <Checkbox
+                      checked={selected}
+                      disabled={!isDone(b.status)}
+                      aria-label={`${ANALYSIS_HISTORY_COPY.compare} ${label}`}
+                      onCheckedChange={() => togglePick(b)}
+                    />
+                  </td>
+                  <td className="max-w-[12rem] truncate px-3 py-2 font-medium" title={label}>
+                    {label}
+                  </td>
                   <td className="px-3 py-2 tabular-nums text-muted-foreground">
                     {formatTime(b.createdAt)}
                     {b.createdBy ? (
@@ -255,12 +355,7 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
                         size="sm"
                         variant="ghost"
                         className="h-8"
-                        onClick={() =>
-                          openPath(
-                            `/analytics/batches/${b.batchId}`,
-                            `差评报告 ${b.batchId.slice(0, 8)}`,
-                          )
-                        }
+                        onClick={() => openPath(`/analytics/batches/${b.batchId}`, label)}
                       >
                         {ANALYSIS_HISTORY_COPY.viewReport}
                       </Button>
@@ -284,7 +379,8 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -317,6 +413,34 @@ export function AnalysisHistoryPage({ isActive: _isActive = true }: { isActive?:
           </Button>
         </div>
       ) : null}
+
+      <NamePromptDialog
+        open={compareOpen}
+        onOpenChange={setCompareOpen}
+        title={ANALYSIS_HISTORY_COPY.compareDialogTitle}
+        description={ANALYSIS_HISTORY_COPY.compareDialogHint}
+        label={ANALYSIS_HISTORY_COPY.compareNameLabel}
+        placeholder={ANALYSIS_HISTORY_COPY.compareNamePlaceholder}
+        confirmText={compareBusy ? ANALYSIS_HISTORY_COPY.compareBusy : ANALYSIS_HISTORY_COPY.compare}
+        busy={compareBusy}
+        extra={
+          orderedPick.length === 2 ? (
+            <div className="space-y-1 text-sm">
+              <p>
+                <span className="text-muted-foreground">{ANALYSIS_HISTORY_COPY.compareBaseline}</span>
+                {' '}
+                {analysisBatchLabel(orderedPick[0]!)}
+              </p>
+              <p>
+                <span className="text-muted-foreground">{ANALYSIS_HISTORY_COPY.compareTarget}</span>
+                {' '}
+                {analysisBatchLabel(orderedPick[1]!)}
+              </p>
+            </div>
+          ) : null
+        }
+        onConfirm={(name) => void submitCompare(name)}
+      />
     </div>
   );
 }

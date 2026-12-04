@@ -20,6 +20,8 @@ export {
   ANALYSIS_COPY,
   ANALYSIS_HISTORY_COPY,
   ANALYSIS_REPORT_COPY,
+  COMPARISON_HISTORY_COPY,
+  COMPARISON_REPORT_COPY,
   TAXONOMY_PAGE_COPY,
   SETTINGS_PAGE_COPY,
   PRODUCT_MAPPING_STATUS_LABEL,
@@ -220,6 +222,7 @@ export interface LoginResponse {
 export interface AuthMeResponse {
   userId: string;
   username: string;
+  sessionKey: string;
   access: AccessPolicy;
 }
 
@@ -389,6 +392,12 @@ export function pathToPageKey(pathname: string): AppPageKey | null {
     return 'analytics.history';
   }
   if (pathname === '/analytics/history' || pathname.startsWith('/analytics/history')) {
+    return 'analytics.history';
+  }
+  if (
+    pathname === '/analytics/comparisons' ||
+    pathname.startsWith('/analytics/comparisons/')
+  ) {
     return 'analytics.history';
   }
   if (pathname === '/analytics' || pathname.startsWith('/analytics/')) {
@@ -718,7 +727,7 @@ export type AnalysisRunStatus =
   | 'failed'
   | 'pending_review';
 
-/** 创建分析批次：沿用评论分析筛选；默认只跑筛选内 1～3 星且有正文 */
+/** 创建分析批次：沿用评论分析筛选；默认跑筛选内全部 1～3 星（无正文归无理由） */
 export interface AnalysisBatchCreateInput {
   dateFrom?: string;
   dateTo?: string;
@@ -730,12 +739,16 @@ export interface AnalysisBatchCreateInput {
   mapped?: string;
   ratingMin?: string;
   ratingMax?: string;
-  /** 本批上限；服务端再夹到 ANALYSIS_MAX_REVIEWS */
+  /** 本批上限；不传或 ≤0 表示当前筛选全量。服务端若配置了 ANALYSIS_MAX_REVIEWS 再夹一层。 */
   maxReviews?: number;
+  /** 批次名称，便于在历史里区分 */
+  title?: string;
 }
 
 export interface AnalysisBatchSummary {
   batchId: string;
+  /** 创建时填写的名称；旧批次可能为空 */
+  title: string | null;
   status: AnalysisBatchStatus;
   total: number;
   succeeded: number;
@@ -929,5 +942,117 @@ export interface AnalysisReportShareCreateResult {
 /** 公开短链读报告 */
 export interface AnalysisReportSharePublicResponse {
   report: AnalysisReportResponse;
+  expiresAt: string;
+}
+
+/** 历史列表里展示用：有名称用名称，否则用筛选日期 */
+export function analysisBatchLabel(batch: {
+  title?: string | null;
+  batchId?: string;
+  filterSnapshot?: { dateFrom?: string; dateTo?: string };
+}): string {
+  const title = batch.title?.trim();
+  if (title) return title;
+  const from = batch.filterSnapshot?.dateFrom?.trim();
+  const to = batch.filterSnapshot?.dateTo?.trim();
+  if (from && to) return `${from}～${to}`;
+  if (from || to) return from || to || '未命名';
+  const id = batch.batchId?.trim();
+  if (id) return id.slice(0, 8);
+  return '未命名';
+}
+
+/** 两期对比的一行指标。占比按各自期总量。 */
+export interface AnalysisComparisonMetric {
+  name: string;
+  left: number;
+  right: number;
+  delta: number;
+  /** right/left - 1；左期为 0 且右期不为 0 时为 null（n.a.） */
+  growth: number | null;
+  leftShare: number | null;
+  rightShare: number | null;
+  shareDelta: number | null;
+  /** 展示小数位；日均为 1，计数为 0 */
+  decimals: number;
+}
+
+export interface AnalysisComparisonProductRow {
+  brand: string;
+  product: string;
+  sku: string;
+  leftCount: number;
+  rightCount: number;
+  delta: number;
+  growth: number | null;
+}
+
+export interface AnalysisComparisonDailyRow {
+  index: number;
+  leftDate: string | null;
+  leftCount: number | null;
+  rightDate: string | null;
+  rightCount: number | null;
+}
+
+export interface AnalysisComparisonConclusion {
+  topic: string;
+  text: string;
+}
+
+export interface AnalysisComparisonResponse {
+  comparisonId: string;
+  title: string;
+  leftBatchId: string;
+  rightBatchId: string;
+  leftLabel: string;
+  rightLabel: string;
+  leftTotal: number;
+  rightTotal: number;
+  leftDays: number;
+  rightDays: number;
+  leftDateScope: string;
+  rightDateScope: string;
+  createdAt: string;
+  createdBy: string | null;
+  overview: AnalysisComparisonMetric[];
+  brands: AnalysisComparisonMetric[];
+  platforms: AnalysisComparisonMetric[];
+  ratings: AnalysisComparisonMetric[];
+  conclusions: AnalysisComparisonConclusion[];
+  majors: AnalysisComparisonMetric[];
+  minors: AnalysisComparisonMetric[];
+  products: AnalysisComparisonProductRow[];
+  daily: AnalysisComparisonDailyRow[];
+  notes: string[];
+}
+
+export interface AnalysisComparisonSummary {
+  comparisonId: string;
+  title: string;
+  leftLabel: string;
+  rightLabel: string;
+  leftTotal: number;
+  rightTotal: number;
+  createdAt: string;
+  createdBy: string | null;
+}
+
+export interface AnalysisComparisonListResponse
+  extends PaginatedListResponse<AnalysisComparisonSummary> {}
+
+export interface AnalysisComparisonCreateInput {
+  leftBatchId: string;
+  rightBatchId: string;
+  title: string;
+}
+
+export interface AnalysisComparisonDeleteResult {
+  comparisonId: string;
+  message: string;
+}
+
+export interface AnalysisComparisonSharePublicResponse {
+  report: AnalysisComparisonResponse;
   expiresAt: string;
 }

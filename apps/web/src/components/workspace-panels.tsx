@@ -7,6 +7,8 @@ import { BatchPage } from '@/pages/BatchPage';
 import { AnalyticsPage } from '@/pages/AnalyticsPage';
 import { AnalysisHistoryPage } from '@/pages/AnalysisHistoryPage';
 import { AnalysisReportPage } from '@/pages/AnalysisReportPage';
+import { ComparisonHistoryPage } from '@/pages/ComparisonHistoryPage';
+import { ComparisonReportPage } from '@/pages/ComparisonReportPage';
 import { TaxonomyPage } from '@/pages/TaxonomyPage';
 import { AccountsPage } from '@/pages/AccountsPage';
 import { PermissionsPage } from '@/pages/PermissionsPage';
@@ -42,8 +44,14 @@ export function WorkspacePanels() {
                 {tab.kind === 'analysis-history' ? (
                   <AnalysisHistoryPage isActive={active} />
                 ) : null}
+                {tab.kind === 'comparison-history' ? (
+                  <ComparisonHistoryPage isActive={active} />
+                ) : null}
                 {tab.kind === 'analysis-report' ? (
                   <AnalysisReportPage batchId={tab.batchId} isActive={active} />
+                ) : null}
+                {tab.kind === 'comparison-report' ? (
+                  <ComparisonReportPage comparisonId={tab.comparisonId} isActive={active} />
                 ) : null}
                 {tab.kind === 'taxonomy' ? <TaxonomyPage isActive={active} /> : null}
                 {tab.kind === 'settings-accounts' ? <AccountsPage /> : null}

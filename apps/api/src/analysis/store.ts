@@ -23,6 +23,7 @@ import {
 } from '../review/filters.js';
 import type { AccessPolicy } from '@voc/shared';
 import { applyBrandScopeToFilterBrand } from '../access/policy.js';
+import { googleEmailForUsername } from '../access/googleAccounts.js';
 
 export type AnalysisCandidate = {
   reviewId: string;
@@ -46,6 +47,8 @@ export type MemRun = {
   error_code: string | null;
   /** 是否已落库（避免流式缓冲上 UPDATE） */
   persisted?: boolean;
+  /** 仅内存：创建批次时带上正文，避免逐条再查 */
+  review_text?: string;
 };
 
 export type MemSegment = Record<string, unknown>;
@@ -103,6 +106,7 @@ export function memoryListRunsByBatch(batchId: string): MemRun[] {
 
 export async function listAnalysisCandidates(input: {
   filters: AnalysisBatchCreateInput;
+  /** 0 表示不截断，按筛选全量 */
   limit: number;
   access?: AccessPolicy;
 }): Promise<AnalysisCandidate[]> {
@@ -121,7 +125,7 @@ export async function listAnalysisCandidates(input: {
     ratingMax: rating.ratingMax,
   });
   const scopeParams = brandScopeParams(scope.allowedBrands, scope.denyAll);
-  const limit = Math.max(1, Math.min(input.limit, env.analysisMaxReviews));
+  const cap = input.limit > 0 ? Math.floor(input.limit) : 0;
 
   if (env.importDryRun) {
     const all = memoryListFactReviews();
@@ -161,15 +165,13 @@ export async function listAnalysisCandidates(input: {
       allowedBrands: scope.allowedBrands,
       denyAll: scope.denyAll,
     });
-    return filtered
-      .filter((r) => r.reviewText.trim().length > 0 && r.reviewVersionId)
-      .slice(0, limit)
-      .map((r) => ({
-        reviewId: r.reviewId,
-        reviewVersionId: r.reviewVersionId,
-        reviewText: r.reviewText.trim(),
-        rating: r.rating,
-      }));
+    const eligible = filtered.filter((r) => r.reviewVersionId);
+    return (cap > 0 ? eligible.slice(0, cap) : eligible).map((r) => ({
+      reviewId: r.reviewId,
+      reviewVersionId: r.reviewVersionId,
+      reviewText: r.reviewText.trim(),
+      rating: r.rating,
+    }));
   }
 
   const table = `\`${env.gcpProjectId}.review_serving.v_review_current\``;
@@ -183,16 +185,14 @@ export async function listAnalysisCandidates(input: {
       rating_numeric
     FROM ${table}
     ${whereSql}
-      AND review_text_original IS NOT NULL
-      AND TRIM(review_text_original) != ''
       AND review_version_id IS NOT NULL
     ORDER BY review_date_local DESC NULLS LAST, review_id
-    LIMIT @limit
+    ${cap > 0 ? 'LIMIT @limit' : ''}
   `;
   const params = {
     ...toFilterParams(filters),
     ...scopeParams,
-    limit,
+    ...(cap > 0 ? { limit: cap } : {}),
   };
   const [rows] = await getBq().query({
     query: sql,
@@ -276,6 +276,41 @@ export async function persistFinishedRun(input: {
     await ds.table('fact_review_issue').insert(input.issues);
   }
   memoryRuns.set(input.analysisRunId, { ...run, persisted: true });
+}
+
+/** 一批规则归因结果按块写入，避免逐条插库 */
+export async function persistFinishedRunsBulk(
+  items: Array<{ run: MemRun; segments: MemSegment[]; issues: MemIssue[] }>,
+): Promise<void> {
+  if (!items.length) return;
+  if (!env.importDryRun) {
+  const ds = getBq().dataset('review_semantic');
+  await ds.table('analysis_run').insert(
+    items.map((item) => ({
+      analysis_run_id: item.run.analysis_run_id,
+      review_id: item.run.review_id,
+      review_version_id: item.run.review_version_id,
+      batch_id: item.run.batch_id,
+      input_hash: item.run.input_hash,
+      model_version: item.run.model_version,
+      prompt_version: item.run.prompt_version,
+      taxonomy_version: item.run.taxonomy_version,
+      analysis_status: item.run.analysis_status,
+      started_at: item.run.started_at,
+      finished_at: item.run.finished_at,
+      error_code: item.run.error_code,
+    })),
+  );
+  const segments = items.flatMap((item) => item.segments);
+  const issues = items.flatMap((item) => item.issues);
+  if (segments.length) await ds.table('fact_review_segment').insert(segments);
+  if (issues.length) await ds.table('fact_review_issue').insert(issues);
+  }
+  for (const item of items) {
+    memoryRuns.set(item.run.analysis_run_id, { ...item.run, persisted: true });
+    if (item.segments.length) memorySegments.push(...item.segments);
+    if (item.issues.length) memoryIssues.push(...item.issues);
+  }
 }
 
 export function buildTopIssuesForBatch(
@@ -479,15 +514,20 @@ function clearMemoryAnalysisArtifacts() {
 function mapBatchRow(r: Record<string, unknown>): AnalysisBatchSummary {
   let filterSnapshot: AnalysisBatchCreateInput = {};
   let reviewIds: string[] | undefined;
+  let title: string | null = null;
   try {
     if (r.filter_snapshot_json) {
       const parsed = JSON.parse(String(r.filter_snapshot_json)) as AnalysisBatchCreateInput & {
         _reviewIds?: unknown;
+        _title?: unknown;
       };
-      const { _reviewIds, ...rest } = parsed;
+      const { _reviewIds, _title, ...rest } = parsed;
       filterSnapshot = rest;
       if (Array.isArray(_reviewIds)) {
         reviewIds = _reviewIds.map((x) => String(x)).filter(Boolean);
+      }
+      if (typeof _title === 'string' && _title.trim()) {
+        title = _title.trim();
       }
     }
   } catch {
@@ -495,6 +535,7 @@ function mapBatchRow(r: Record<string, unknown>): AnalysisBatchSummary {
   }
   return {
     batchId: String(r.batch_id ?? ''),
+    title,
     status: String(r.analysis_status ?? 'failed') as AnalysisBatchStatus,
     total: Number(r.total_count ?? 0),
     succeeded: Number(r.succeeded_count ?? 0),
@@ -508,7 +549,8 @@ function mapBatchRow(r: Record<string, unknown>): AnalysisBatchSummary {
     createdAt: bqTimestampString(r.created_at) ?? new Date().toISOString(),
     finishedAt: bqTimestampString(r.finished_at),
     errorMessage: r.error_message != null ? String(r.error_message) : null,
-    createdBy: r.created_by != null ? String(r.created_by) : null,
+    createdBy:
+      r.created_by != null ? googleEmailForUsername(String(r.created_by)) : null,
     filterSnapshot,
     reviewIds,
   };
@@ -529,6 +571,7 @@ function batchToRow(s: AnalysisBatchSummary): Record<string, unknown> {
     filter_snapshot_json: JSON.stringify({
       ...(s.filterSnapshot ?? {}),
       _reviewIds: s.reviewIds ?? [],
+      _title: s.title ?? null,
     }),
     created_by: s.createdBy,
     created_at: s.createdAt,

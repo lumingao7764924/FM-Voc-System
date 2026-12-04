@@ -242,6 +242,7 @@ export async function listReviewRowsForExport(
         FROM (
           SELECT
             review_id,
+            review_version_id,
             brand_key,
             platform,
             country_code,
