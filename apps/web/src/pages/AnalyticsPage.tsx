@@ -14,6 +14,7 @@ import type {
 import { ANALYTICS_COPY, analysisBatchLabel } from '@voc/shared';
 import { Loader2, Sparkles } from 'lucide-react';
 import { apiFetch } from '@/api';
+import { useAuth } from '@/hooks/use-auth';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/toast';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -405,6 +406,8 @@ function SimpleTrendChart({
 
 export function AnalyticsPage({ isActive: _isActive = true }: { isActive?: boolean }) {
   const { openPath } = useWorkspaceTabs();
+  const { can } = useAuth();
+  const canAnalyze = can('analytics.history');
   const [filters, setFilters] = useState<AnalyticsFilters>(defaultAnalyticsFilters);
   const [overview, setOverview] = useState<AnalyticsOverviewResponse | null>(null);
   const [trend, setTrend] = useState<AnalyticsTrendResponse | null>(null);
@@ -730,21 +733,23 @@ export function AnalyticsPage({ isActive: _isActive = true }: { isActive?: boole
         title={<PageTitle>{ANALYTICS_COPY.pageTitle}</PageTitle>}
         actions={
           <>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="gap-1.5"
-              disabled={analyzeBusy || Boolean(overview?.emptyReason)}
-              onClick={() => setNameOpen(true)}
-            >
-              {analyzeBusy ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="size-3.5" />
-              )}
-              {analyzeBusy ? ANALYTICS_COPY.analyzeRunning : ANALYTICS_COPY.analyzeButton}
-            </Button>
+            {canAnalyze ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="gap-1.5"
+                disabled={analyzeBusy || Boolean(overview?.emptyReason)}
+                onClick={() => setNameOpen(true)}
+              >
+                {analyzeBusy ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}
+                {analyzeBusy ? ANALYTICS_COPY.analyzeRunning : ANALYTICS_COPY.analyzeButton}
+              </Button>
+            ) : null}
             <ListFiltersPanel
               filters={filterFields}
               values={filters}

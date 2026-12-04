@@ -471,6 +471,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = await requireUser(request);
     const access = await loadAccessForSession(user);
     assertPage(access, 'analytics');
+    assertPage(access, 'analytics.history');
     const enc = request.headers['x-voc-encrypted'] === '1';
     try {
       const body = await readJsonBody<AnalysisBatchCreateInput>(request, sessionAesKey(user));
